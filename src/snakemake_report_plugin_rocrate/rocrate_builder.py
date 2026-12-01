@@ -25,7 +25,10 @@ from snakemake_report_plugin_rocrate.jsonld import (
 )
 from snakemake_report_plugin_rocrate.models import ProvenanceResult
 from snakemake_report_plugin_rocrate.utils import get_mime_type
-from snakemake_report_plugin_rocrate.workflow_path import main_snakefile_path
+from snakemake_report_plugin_rocrate.workflow_path import (
+    main_snakefile_path,
+    workflow_resource_destination,
+)
 
 WORKFLOW_RUN_CONTEXT = "https://w3id.org/ro/terms/workflow-run/context"
 DEFAULT_PROVENANCE_RUN_CRATE_NAME = "Snakemake Provenance Run"
@@ -304,7 +307,6 @@ class ProvenanceRunCrateBuilder:
         self._apply_rocrate_settings()
         self.crate.metadata["conformsTo"] = [
             {"@id": "https://w3id.org/ro/crate/1.3"},
-            {"@id": "https://w3id.org/workflowhub/workflow-ro-crate/1.1"},
         ]
         self.crate.root_dataset.append_to(
             "conformsTo", {"@id": "https://w3id.org/ro/wfrun/process/0.6"}
@@ -1056,7 +1058,8 @@ class ProvenanceRunCrateBuilder:
             dest_path=(
                 os.path.relpath(workflow_path.resolve(), Path.cwd())
                 if getattr(self.settings, "metadata_only", False)
-                else workflow_path.name
+                else workflow_resource_destination(self.dag.workflow, workflow_path)
+                or workflow_path.name
             ),
             lang="snakemake",
             main=False,

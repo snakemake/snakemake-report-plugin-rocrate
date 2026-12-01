@@ -9,7 +9,10 @@ from pathlib import Path
 from snakemake_report_plugin_rocrate.jsonld import JsonLdNode, JsonLdNodeMap
 from snakemake_report_plugin_rocrate.models import CrateFile
 from snakemake_report_plugin_rocrate.utils import get_mime_type
-from snakemake_report_plugin_rocrate.workflow_path import main_snakefile_path
+from snakemake_report_plugin_rocrate.workflow_path import (
+    main_snakefile_path,
+    workflow_resource_destination,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -93,12 +96,17 @@ class FileProvenanceHelpers:
         snakefile = self._find_snakefile()
         if not snakefile:
             return
-        snakefile_name, snakepath = snakefile
-        if not getattr(self, "copy_external_files", True):
-            snakefile_name = os.path.relpath(snakepath.resolve(), Path.cwd())
+        _, snakepath = snakefile
+        destination = self._workflow_resource_destination(snakepath)
+        if destination is None:
+            destination = (
+                os.path.relpath(snakepath.resolve(), Path.cwd())
+                if not getattr(self, "copy_external_files", True)
+                else snakepath.name
+            )
         self._add_supplemental_file(
             str(snakepath),
-            snakefile_name,
+            destination,
             "text/x-python",
         )
         workflow = self.dag.workflow
@@ -114,9 +122,8 @@ class FileProvenanceHelpers:
             if not getattr(self, "copy_external_files", True):
                 destination = os.path.relpath(path, Path.cwd())
             else:
-                try:
-                    destination = str(path.relative_to(snakepath.parent.resolve()))
-                except ValueError:
+                destination = self._workflow_resource_destination(path)
+                if destination is None:
                     destination = self._copy_external_relative_files(str(path))
             self._add_supplemental_file(str(path), destination, "text/x-python")
 
@@ -215,18 +222,10 @@ class FileProvenanceHelpers:
         return Path(file_name).is_file()
 
     def _workflow_resource_destination(self, source_path: Path) -> str | None:
-        """Place files from the workflow source tree under its root directory."""
+        """Preserve paths within the working or workflow run directory."""
         if not getattr(self, "copy_external_files", True):
             return None
-        snakefile = main_snakefile_path(self.dag.workflow)
-        if snakefile is None:
-            return None
-        source_root = snakefile.resolve().parent
-        try:
-            relative_path = source_path.resolve().relative_to(source_root)
-        except ValueError:
-            return None
-        return str(Path(source_root.name) / relative_path)
+        return workflow_resource_destination(self.dag.workflow, source_path)
 
     def _copy_external_relative_files(self, path_str) -> str:
         """Copy external files into the workspace while preserving structure.

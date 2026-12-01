@@ -22,3 +22,24 @@ def main_snakefile_path(workflow: Any) -> Path | None:
         if candidate.is_file():
             return candidate.resolve()
     return path.resolve()
+
+
+def workflow_resource_destination(workflow: Any, source_path: Path) -> str | None:
+    """Preserve a source path within the working or workflow run directory."""
+    source_path = source_path.resolve()
+    roots = [Path.cwd()]
+    if (rundir := getattr(workflow, "rundir", None)) is not None:
+        roots.append(Path(rundir))
+    for root in roots:
+        try:
+            return str(source_path.relative_to(root.resolve()))
+        except ValueError:
+            pass
+    snakefile = main_snakefile_path(workflow)
+    if snakefile is None:
+        return None
+    source_root = snakefile.resolve().parent
+    try:
+        return str(Path(source_root.name) / source_path.relative_to(source_root))
+    except ValueError:
+        return None

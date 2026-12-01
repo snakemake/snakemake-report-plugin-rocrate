@@ -189,18 +189,8 @@ class ProvenanceBuilder(
                     script_path = Path(rundir) / script_path
             if script_path.is_file():
                 script_path = script_path.resolve()
-                snakefile = self._find_snakefile()
-                try:
-                    destination = (
-                        str(script_path.relative_to(snakefile[1].parent.resolve()))
-                        if snakefile
-                        else None
-                    )
-                except ValueError:
-                    destination = None
+                destination = self._workflow_resource_destination(script_path)
                 if destination is None:
-                    destination = self._copy_external_relative_files(str(script_path))
-                if not self.copy_external_files:
                     destination = self._copy_external_relative_files(str(script_path))
                 self._add_supplemental_file(str(script_path), destination, "text/x-python")
                 node["script file"] = destination

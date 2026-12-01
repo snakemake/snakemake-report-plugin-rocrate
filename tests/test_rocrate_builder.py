@@ -31,7 +31,7 @@ def test_snakefile_outside_workdir_is_archived(
     helper.dag = dag
     helper.state = SimpleNamespace(supplemental_files={})
     helper._add_snakefile_supplemental_file()
-    snakefile = helper.state.supplemental_files["Snakefile"]
+    snakefile = helper.state.supplemental_files["workflows/Snakefile"]
     assert Path(snakefile.source_path) == workflow_dir / "Snakefile"
 
     builder = ProvenanceRunCrateBuilder(dag=dag, settings=ReportSettings())
@@ -40,7 +40,12 @@ def test_snakefile_outside_workdir_is_archived(
     )
     archive_path = Path(builder.write(provenance))
     with zipfile.ZipFile(archive_path) as archive:
-        assert archive.read("Snakefile") == (workflow_dir / "Snakefile").read_bytes()
+        assert archive.read("workflows/Snakefile") == (workflow_dir / "Snakefile").read_bytes()
+        graph = {
+            entity["@id"]: entity
+            for entity in json.loads(archive.read("ro-crate-metadata.json"))["@graph"]
+        }
+        assert graph["./"]["mainEntity"] == {"@id": "workflows/Snakefile"}
 
 
 def test_included_snakefiles_are_archived(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -69,7 +74,7 @@ def test_included_snakefiles_are_archived(tmp_path: Path, monkeypatch: pytest.Mo
     helper.dag = dag
     helper.state = SimpleNamespace(supplemental_files={})
     helper._add_snakefile_supplemental_file()
-    assert Path(helper.state.supplemental_files["rules/common.smk"].source_path) == common
+    assert Path(helper.state.supplemental_files["workflow/rules/common.smk"].source_path) == common
 
     builder = ProvenanceRunCrateBuilder(dag=dag, settings=ReportSettings())
     provenance = ProvenanceResult(
@@ -80,13 +85,13 @@ def test_included_snakefiles_are_archived(tmp_path: Path, monkeypatch: pytest.Mo
         supplemental_files=list(helper.state.supplemental_files.values()),
     )
     with zipfile.ZipFile(builder.write(provenance)) as archive:
-        assert archive.read("rules/common.smk") == common.read_bytes()
+        assert archive.read("workflow/rules/common.smk") == common.read_bytes()
         graph = {
             entity["@id"]: entity
             for entity in json.loads(archive.read("ro-crate-metadata.json"))["@graph"]
         }
-        assert graph["rules/common.smk"]["name"] == "common.smk"
-        assert graph["Snakefile"]["name"] == "Snakefile"
+        assert graph["workflow/rules/common.smk"]["name"] == "common.smk"
+        assert graph["workflow/Snakefile"]["name"] == "Snakefile"
 
 
 def test_data_file_name_uses_basename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
