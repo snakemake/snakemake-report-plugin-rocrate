@@ -83,14 +83,14 @@ Sets the license applying to the crate. It accepts an SPDX identifier such as
 
 Selects a preferred package by name and lists it first among a rule tool's
 `softwareRequirements` when that package is present in the job environment.
-The match is case-insensitive. Each executed rule has its own tool entity as the
-`CreateAction.instrument`; packages from that job's environment are attached to
-the rule tool through `softwareRequirements`. The rule tool links to its packaged
-Conda environment YAML through `subjectOf` when one is available. This option
-is optional. When omitted, discovered packages from each job environment are
-listed directly as that job's `CreateAction.instrument` and as tools in the
-workflow's `hasPart`. If no package metadata is available, the rule tool remains
-the instrument.
+The match is case-insensitive. Each rule execution has one
+`CreateAction.instrument`: a packaged implementation for `script`, `notebook`, or
+`cwl`; a wrapper reference for `wrapper`; or a rule-level tool for
+inline `shell`, `run`, and `template_engine` directives. Installed packages from
+the job environment are linked from that instrument through
+`softwareRequirements`, rather than listed as separate instruments. The
+instrument links to its packaged Conda environment YAML through `subjectOf`
+when one is available. This option is optional.
 
 ### Workflow inputs
 
@@ -132,6 +132,14 @@ workflow run, individual tool runs, and `OrganizeAction` through `agent`.
 Sets the full name of the workflow orchestration agent. It must be supplied
 together with `agent-orcid`.
 
+### `agent-email`
+
+Sets the optional email address of the workflow orchestration agent. The
+reporter records it on the agent's `Person` node as a `contactPoint` reference
+to a `ContactPoint` node with ID `mailto:<email>`. That node also records the
+email address and links back to the agent's ORCID URL. `agent-orcid` and
+`agent-name` must also be supplied.
+
 ### `organization-ror`
 
 Sets the ROR URL or identifier used as the organization's `@id`, for example
@@ -146,6 +154,12 @@ entity and can be used even when no ROR identifier is supplied.
 
 Sets the organization's website URL. It is recorded directly from the supplied
 value without making a network request.
+
+### `organization-email`
+
+Sets the optional organization email address. The organization links to a
+`ContactPoint` node with ID `mailto:<email>`; that node records the email
+address and links to the organization identifier or website URL when provided.
 
 ## Running the examples
 

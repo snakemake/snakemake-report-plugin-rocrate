@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from snakemake.exceptions import WorkflowError
 
 from snakemake_report_plugin_rocrate import ReportSettings
 from snakemake_report_plugin_rocrate.jsonld import as_list
@@ -12,6 +13,80 @@ from snakemake_report_plugin_rocrate.provenance_files import FileProvenanceHelpe
 from snakemake_report_plugin_rocrate.provenance_graph import ProvenanceGraphHelpers
 from snakemake_report_plugin_rocrate.rocrate_builder import ProvenanceRunCrateBuilder
 from snakemake_report_plugin_rocrate.validator import validate_rocrate
+
+
+def test_spdx_license_has_description() -> None:
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
+    builder._apply_license()
+
+    license_id = "http://spdx.org/licenses/CC-BY-4.0"
+    assert builder.crate.root_dataset["license"]["@id"] == license_id
+    license_node = builder.crate.get(license_id)
+    assert license_node.properties()["description"] == (
+        "Creative Commons Attribution 4.0 International (SPDX identifier: CC-BY-4.0)."
+    )
+
+
+def test_agent_email_is_recorded_as_contact_point() -> None:
+    orcid = "https://orcid.org/0000-0001-6121-5409"
+    settings = ReportSettings(
+        researcher_orcid=orcid,
+        researcher_name="Tim Luckett",
+        agent_orcid=orcid,
+        agent_name="Tim Luckett",
+        agent_email="tim.luckett@uts.edu.au",
+    )
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=settings)
+    builder._apply_responsibility_metadata()
+
+    agent = builder._add_agent()
+
+    assert agent.id == orcid
+    assert agent.properties()["contactPoint"] == {"@id": "mailto:tim.luckett@uts.edu.au"}
+    assert builder.crate.get("mailto:tim.luckett@uts.edu.au").properties() == {
+        "@id": "mailto:tim.luckett@uts.edu.au",
+        "@type": "ContactPoint",
+        "email": "tim.luckett@uts.edu.au",
+        "identifier": "tim.luckett@uts.edu.au",
+        "url": orcid,
+    }
+    assert builder.crate.root_dataset["author"]["@id"] == orcid
+
+
+def test_organization_email_is_recorded_as_contact_point() -> None:
+    organization_id = "https://ror.org/04vnq7t77"
+    settings = ReportSettings(
+        organization_ror=organization_id,
+        organization_name="University of Stuttgart",
+        organization_url="https://www.uni-stuttgart.de/en/",
+        organization_email="poststelle@uni-stuttgart.de",
+    )
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=settings)
+
+    builder._apply_responsibility_metadata()
+
+    organization = builder.crate.get(organization_id)
+    assert organization.properties()["contactPoint"] == {
+        "@id": "mailto:poststelle@uni-stuttgart.de"
+    }
+    assert builder.crate.get("mailto:poststelle@uni-stuttgart.de").properties() == {
+        "@id": "mailto:poststelle@uni-stuttgart.de",
+        "@type": "ContactPoint",
+        "email": "poststelle@uni-stuttgart.de",
+        "identifier": "poststelle@uni-stuttgart.de",
+        "url": organization_id,
+    }
+    assert builder.crate.root_dataset["publisher"]["@id"] == organization_id
+
+
+def test_agent_email_requires_agent_identity() -> None:
+    builder = ProvenanceRunCrateBuilder(
+        dag=SimpleNamespace(),
+        settings=ReportSettings(agent_email="tim.luckett@uts.edu.au"),
+    )
+
+    with pytest.raises(WorkflowError, match="agent-orcid"):
+        builder._add_agent()
 
 
 def test_snakefile_outside_workdir_is_archived(
@@ -231,6 +306,9 @@ def test_configfile_is_packaged_as_workflow_build_instructions(
         }
     assert graph["Snakefile"]["buildInstructions"] == {"@id": "config/config.yaml"}
     assert graph["config/config.yaml"]["encodingFormat"] == "application/yaml"
+    assert graph["config/config.yaml"]["conformsTo"] == {
+        "@id": "https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually"
+    }
 
 
 @pytest.mark.parametrize("with_tool", [True, False])
@@ -297,6 +375,8 @@ def test_workflow_boundary_and_tool_parameters(
     assert names(second_tool, "input") == ["second.input.1", "second.input.2"]
     assert names(first_tool, "output") == ["first.output.1", "first.output.2"]
     assert names(second_tool, "output") == ["second.output.1"]
+    assert isinstance(graph[first_tool]["input"], list)
+    assert graph[second_tool]["output"] == {"@id": ids(second_tool, "output")[0]}
     assert ids("Snakefile", "hasPart") == [first_tool, second_tool]
     assert ids("#first", "result") == ["middle.txt", "side.txt"]
     assert ids("#second", "object") == ["middle.txt", "shared.txt"]
@@ -391,6 +471,42 @@ def test_single_step_tool_is_not_a_singleton_array() -> None:
     assert step.properties()["workExample"] == {"@id": "#tool-first"}
 
 
+def test_single_tool_input_is_not_an_array() -> None:
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
+    tool_id = builder._ensure_default_software_application()
+    first = builder._add_formal_parameter("input", "simulate_reads", "fasta", True, "tool", tool_id)
+    tool = builder.crate.get(tool_id)
+    assert tool.properties()["input"] == {"@id": first.id}
+
+    second = builder._add_formal_parameter(
+        "input", "simulate_reads", "reference", True, "tool", tool_id
+    )
+    assert tool.properties()["input"] == [{"@id": first.id}, {"@id": second.id}]
+
+
+def test_action_with_one_object_uses_single_reference() -> None:
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
+    action = {"@id": "local:action_1", "@type": "action"}
+    single = builder._add_action(
+        action, "#action_1", [{"@id": "input.txt"}], [], {}, "#snakemake", None
+    )
+    multiple = builder._add_action(
+        action,
+        "#action_2",
+        [{"@id": "first.txt"}, {"@id": "second.txt"}],
+        [],
+        {},
+        "#snakemake",
+        None,
+    )
+
+    assert single.properties()["object"] == {"@id": "input.txt"}
+    assert multiple.properties()["object"] == [
+        {"@id": "first.txt"},
+        {"@id": "second.txt"},
+    ]
+
+
 def test_snakemake_is_the_fallback_rule_instrument() -> None:
     builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
     fallback_tool_id = builder._ensure_default_software_application()
@@ -477,7 +593,7 @@ def test_each_action_uses_its_own_environment_tool(
     ]
 
 
-def test_omitted_main_tool_uses_installed_packages_as_instruments(
+def test_omitted_main_tool_groups_installed_packages_under_rule_instrument(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -519,10 +635,14 @@ def test_omitted_main_tool_uses_installed_packages_as_instruments(
         return [ref["@id"] for ref in as_list(graph[entity].get(key))]
 
     instruments = refs("#first", "instrument")
-    assert [graph[tool]["name"] for tool in instruments] == ["numpy", "python"]
+    assert len(instruments) == 1
+    assert graph[instruments[0]]["name"] == "Snakemake rule first"
     assert refs("Snakefile", "hasPart") == instruments
     assert refs("#how-to-step-first", "workExample") == instruments
-    assert all("softwareRequirements" not in graph[tool] for tool in instruments)
+    assert [graph[tool]["name"] for tool in refs(instruments[0], "softwareRequirements")] == [
+        "numpy",
+        "python",
+    ]
     archive_path = tmp_path / "direct-tools.zip"
     builder.crate.write_zip(archive_path)
     validate_rocrate(archive_path)

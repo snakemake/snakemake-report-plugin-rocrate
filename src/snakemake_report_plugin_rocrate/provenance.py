@@ -8,6 +8,10 @@ import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from urllib.parse import quote, unquote, urlparse
+
+from snakemake.wrapper import get_path as wrapper_source_path
+from snakemake.wrapper import get_script as wrapper_script
 
 from snakemake_report_plugin_rocrate.jsonld import (
     JsonLdNode,
@@ -21,6 +25,7 @@ from snakemake_report_plugin_rocrate.provenance_files import FileProvenanceHelpe
 from snakemake_report_plugin_rocrate.provenance_graph import ProvenanceGraphHelpers
 from snakemake_report_plugin_rocrate.provenance_jobs import JobMetadataHelpers
 from snakemake_report_plugin_rocrate.tool_resolver import ToolResolver
+from snakemake_report_plugin_rocrate.utils import get_mime_type
 
 
 class ProvenanceBuilder(
@@ -148,7 +153,7 @@ class ProvenanceBuilder(
             linked method node.
         """
         node = {
-            "@id": f"local:action_{job.job.jobid}",
+            "@id": f"local:action-{quote(str(job.rule), safe='')}-{job.job.jobid}",
             "@type": "action",
             "label": f"{job.rule}_{job.job.jobid}",
             "rule": str(job.rule),
@@ -180,21 +185,59 @@ class ProvenanceBuilder(
                 node["environment file"] = environment_path
         self._add_snakefile_supplemental_file()
         dag_job = next((item for item in self.dag.jobs if item.jobid == job.job.jobid), None)
-        if dag_job is not None and getattr(dag_job.rule, "script", None):
-            source = dag_job._path_to_source_file(dag_job.rule.script)
-            script_path = Path(source.get_path_or_uri(secret_free=False))
-            if not script_path.is_absolute() and not script_path.is_file():
-                rundir = getattr(self.dag.workflow, "rundir", None)
-                if rundir is not None and (Path(rundir) / script_path).is_file():
-                    script_path = Path(rundir) / script_path
-            if script_path.is_file():
-                script_path = script_path.resolve()
-                destination = self._workflow_resource_destination(script_path)
-                if destination is None:
-                    destination = self._copy_external_relative_files(str(script_path))
-                self._add_supplemental_file(str(script_path), destination, "text/x-python")
-                node["script file"] = destination
+        if dag_job is not None:
+            self._add_execution_metadata(node, dag_job)
         return node
+
+    def _add_execution_metadata(self, node: JsonLdNode, dag_job) -> None:
+        """Identify the single execution directive of a Snakemake rule."""
+        rule = dag_job.rule
+        for kind in ("script", "notebook", "cwl", "wrapper", "template_engine", "shell"):
+            value = getattr(rule, "shellcmd" if kind == "shell" else kind, None)
+            if value is None:
+                continue
+            node["execution kind"] = kind
+            if kind in {"script", "notebook", "cwl"}:
+                source = dag_job._path_to_source_file(value)
+                location = source.get_path_or_uri(secret_free=False)
+                parsed = urlparse(location)
+                if parsed.scheme and parsed.scheme != "file":
+                    node["implementation url"] = source.get_path_or_uri(secret_free=True)
+                    return
+                path = Path(unquote(parsed.path) if parsed.scheme == "file" else location)
+                if not path.is_absolute() and not path.is_file():
+                    rundir = getattr(self.dag.workflow, "rundir", None)
+                    if rundir is not None and (Path(rundir) / path).is_file():
+                        path = Path(rundir) / path
+                if path.is_file():
+                    path = path.resolve()
+                    destination = self._workflow_resource_destination(path)
+                    if destination is None:
+                        destination = self._copy_external_relative_files(str(path))
+                    encoding = "text/x-python" if kind == "script" else get_mime_type(str(path))
+                    self._add_supplemental_file(str(path), destination, encoding)
+                    node["implementation file"] = destination
+                    if kind == "script":
+                        node["script file"] = destination
+            elif kind == "wrapper":
+                settings = getattr(self.dag.workflow, "workflow_settings", None)
+                prefix = getattr(settings, "wrapper_prefix", None)
+                source = wrapper_source_path(str(value), prefix=prefix)
+                sourcecache = getattr(self.dag.workflow, "sourcecache", None)
+                if sourcecache is not None:
+                    resolved = wrapper_script(str(value), sourcecache, prefix=prefix)
+                    if not isinstance(resolved, dict):
+                        source = resolved
+                node["implementation url"] = source.get_path_or_uri(secret_free=True)
+                node["execution detail"] = str(value)
+            else:
+                node["execution detail"] = str(value)
+            return
+        if getattr(rule, "run_func", None) is not None:
+            node["execution kind"] = "run"
+            source = getattr(rule, "run_func_src", None)
+            if source:
+                node["execution detail"] = str(source)
 
     def _create_method_node(self, job, optional_fields: JsonLdNode) -> str:
         """Create and register the method node backing one action.
