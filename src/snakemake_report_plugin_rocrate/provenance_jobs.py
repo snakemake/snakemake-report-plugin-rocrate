@@ -1,6 +1,7 @@
 """Job and software-tool helpers for provenance building."""
 
 from typing import Any
+from urllib.parse import quote
 
 from snakemake_report_plugin_rocrate.jsonld import JsonLdNode
 
@@ -59,15 +60,15 @@ class JobMetadataHelpers:
                 version = package["version"]
                 key = f"{name}=={version}"
                 if key not in self.state.tools:
+                    # Encode each component so the separator cannot collide with a package name.
                     item = {
-                        "@id": f"local:tool_{self.state.tool_counter}",
+                        "@id": f"local:tool-{quote(name, safe='')}@{quote(version, safe='')}",
                         "@type": "schema:SoftwareApplication",
                         "label": name,
                         "url": package.get("url"),
                         "softwareVersion": version,
                     }
                     self.state.tools[key] = item
-                    self.state.tool_counter += 1
                     tools_list.append(item)
                 else:
                     tools_list.append(self.state.tools[key])

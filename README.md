@@ -1,6 +1,6 @@
 # snakemake-report-plugin-rocrate
 
-Snakemake report plugin to automatically create a [Provenance Run Crate](https://w3id.org/ro/wfrun/provenance/0.5) after a workflow run, capturing metadata about the workflow execution. Provenance Run Crate is the most detailed profile in the [Workflow Run RO-Crate (WRROC)](https://www.researchobject.org/workflow-run-crate/) profile collection, recording provenance at the level of individual tool executions.
+Snakemake report plugin to automatically create a [Provenance Run Crate 0.6](https://w3id.org/ro/wfrun/provenance/0.6) after a workflow run, capturing metadata about the workflow execution. Provenance Run Crate is the most detailed profile in the [Workflow Run RO-Crate (WRROC)](https://www.researchobject.org/workflow-run-crate/) profile collection, recording provenance at the level of individual tool executions.
 
 ## About RO-Crate and WRROC
 
@@ -38,9 +38,11 @@ python -m pip install --editable .
 ## Usage
 
 The reporter collects execution metadata from Snakemake jobs and writes a
-Provenance Run Crate 0.5 ZIP using RO-Crate 1.1 and Workflow RO-Crate 1.0. The
-reporter [validates](https://github.com/crs4/rocrate-validator) the finished
-archive at the selected severity.
+Provenance Run Crate 0.6 ZIP using RO-Crate 1.3 and Workflow RO-Crate 1.1. The
+reporter [validates](https://github.com/crs4/rocrate-validator) the generated
+crate at the selected severity. The `rocrate` Python library used to build the
+archive is a separate dependency; this project requires library version 0.16.0
+or newer (below 2.0.0).
 
 ## Reporter arguments
 
@@ -56,13 +58,11 @@ ignored in metadata-only mode.
 ### `metadata-only`
 
 Writes only the `ro-crate-metadata.json` descriptor directly into the workflow
-working directory (the current working directory, i.e. next to the Snakefile and
-the workflow outputs) instead of packaging the crate as a ZIP archive. No file is
+working directory (the current working directory, which may differ from the
+Snakefile directory) instead of packaging the crate as a ZIP archive. No file is
 copied: the descriptor's relative paths resolve against the real workflow files
 in place, and files that live outside the working directory are referenced by
-their path relative to it. For example, running the FEniCS/DOLFINx example with
-`--report-rocrate-metadata-only` writes `ro-crate-metadata.json` alongside its
-`Snakefile`.
+their path relative to it.
 
 ### `run-name`
 
@@ -83,14 +83,14 @@ Sets the license applying to the crate. It accepts an SPDX identifier such as
 
 Selects a preferred package by name and lists it first among a rule tool's
 `softwareRequirements` when that package is present in the job environment.
-The match is case-insensitive. Each executed rule has its own tool entity as the
-`CreateAction.instrument`; packages from that job's environment are attached to
-the rule tool through `softwareRequirements`. The rule tool links to its packaged
-Conda environment YAML through `subjectOf` when one is available. This option
-is optional. When omitted, discovered packages from each job environment are
-listed directly as that job's `CreateAction.instrument` and as tools in the
-workflow's `hasPart`. If no package metadata is available, the rule tool remains
-the instrument.
+The match is case-insensitive. Each rule execution has one
+`CreateAction.instrument`: a packaged implementation for `script`, `notebook`, or
+`cwl`; a wrapper reference for `wrapper`; or a rule-level tool for
+inline `shell`, `run`, and `template_engine` directives. Installed packages from
+the job environment are linked from that instrument through
+`softwareRequirements`, rather than listed as separate instruments. The
+instrument links to its packaged Conda environment YAML through `subjectOf`
+when one is available. This option is optional.
 
 ### Workflow inputs
 
@@ -132,6 +132,14 @@ workflow run, individual tool runs, and `OrganizeAction` through `agent`.
 Sets the full name of the workflow orchestration agent. It must be supplied
 together with `agent-orcid`.
 
+### `agent-email`
+
+Sets the optional email address of the workflow orchestration agent. The
+reporter records it on the agent's `Person` node as a `contactPoint` reference
+to a `ContactPoint` node with ID `mailto:<email>`. That node also records the
+email address and links back to the agent's ORCID URL. `agent-orcid` and
+`agent-name` must also be supplied.
+
 ### `organization-ror`
 
 Sets the ROR URL or identifier used as the organization's `@id`, for example
@@ -147,6 +155,12 @@ entity and can be used even when no ROR identifier is supplied.
 Sets the organization's website URL. It is recorded directly from the supplied
 value without making a network request.
 
+### `organization-email`
+
+Sets the optional organization email address. The organization links to a
+`ContactPoint` node with ID `mailto:<email>`; that node records the email
+address and links to the organization identifier or website URL when provided.
+
 ## Running the examples
 
 ### Snakemake tutorial: variant calling
@@ -160,13 +174,14 @@ directory; `profiles/rocrate-metadata-only` writes only the metadata descriptor.
 
 ## Profile validation
 
-Profile 0.5 is validated directly with the rules distributed by
+Provenance Run Crate 0.6 is validated directly with the rules distributed by
 `roc-validator`.
 
 Sources:
 
-- [Provenance Run Crate 0.5](https://w3id.org/ro/wfrun/provenance/0.5)
-- [Workflow RO-Crate 1.0](https://w3id.org/workflowhub/workflow-ro-crate/1.0)
+- [RO-Crate 1.3](https://w3id.org/ro/crate/1.3)
+- [Provenance Run Crate 0.6](https://w3id.org/ro/wfrun/provenance/0.6)
+- [Workflow RO-Crate 1.1](https://w3id.org/workflowhub/workflow-ro-crate/1.1)
 
 The reporter does not invent metadata that Snakemake does not supply, such as
 workflow authorship or a released workflow version. For jobs with a materialized

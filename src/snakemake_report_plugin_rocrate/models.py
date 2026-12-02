@@ -46,6 +46,7 @@ class ProvenanceResult:
     methods: JsonLdNodeMap
     tools: JsonLdNodeMap
     supplemental_files: list[CrateFile] = field(default_factory=list)
+    config_files: list[str] = field(default_factory=list)
     workflow_run_action_id: str = ""
 
 
@@ -59,7 +60,6 @@ class ProvenanceState:
         tools: Tool nodes collected so far.
         supplemental_files: Supplemental files queued for crate inclusion.
         conda_tools_cache: Cache from conda descriptors to extracted tool nodes.
-        tool_counter: Counter used to generate unique tool IDs.
         workflow_run_action_id: Workflow-level action identifier.
     """
 
@@ -68,5 +68,4 @@ class ProvenanceState:
     tools: JsonLdNodeMap = field(default_factory=dict)
     supplemental_files: dict[str, CrateFile] = field(default_factory=dict)
     conda_tools_cache: dict[Any, list[JsonLdNode]] = field(default_factory=dict)
-    tool_counter: int = 0
     workflow_run_action_id: str = ""

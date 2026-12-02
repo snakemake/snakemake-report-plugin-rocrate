@@ -74,8 +74,8 @@ class ReportSettings(ReportSettingsBase):  # type: ignore[misc]
         default="",
         metadata={
             "help": (
-                "Optional preferred package for rule tool wrappers. When omitted, "
-                "discovered environment tools are direct CreateAction instruments."
+                "Optional preferred package to list first among a rule instrument's "
+                "softwareRequirements."
             ),
             "env_var": False,
             "required": False,
@@ -124,6 +124,14 @@ class ReportSettings(ReportSettingsBase):  # type: ignore[misc]
             "required": False,
         },
     )
+    agent_email: str = field(
+        default="",
+        metadata={
+            "help": "Email address of the workflow orchestration agent, recorded as contactPoint.",
+            "env_var": False,
+            "required": False,
+        },
+    )
     organization_ror: str = field(
         default="",
         metadata={
@@ -144,6 +152,14 @@ class ReportSettings(ReportSettingsBase):  # type: ignore[misc]
         default="",
         metadata={
             "help": "Website URL of the researcher's organization.",
+            "env_var": False,
+            "required": False,
+        },
+    )
+    organization_email: str = field(
+        default="",
+        metadata={
+            "help": "Email address of the researcher's organization, recorded as contactPoint.",
             "env_var": False,
             "required": False,
         },
@@ -185,4 +201,5 @@ class Reporter(ReporterBase):  # type: ignore[misc]
             validate_rocrate(
                 crate_path,
                 requirement_severity=self.settings.validation_severity,
+                metadata_only=self.settings.metadata_only,
             )
