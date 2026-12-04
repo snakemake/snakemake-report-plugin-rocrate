@@ -145,7 +145,7 @@ def test_inline_implementation_has_one_instrument_with_package_requirements(
     instrument_id = graph["#demo"]["instrument"]["@id"]
     assert graph[instrument_id]["name"] == f"Snakemake {kind} rule demo"
     assert [ref["@id"] for ref in as_list(graph[instrument_id]["softwareRequirements"])] == [
-        "#tool"
+        "https://anaconda.org/search?q=tool"
     ]
 
 
@@ -180,5 +180,7 @@ def test_versioned_wrapper_is_one_instrument_and_validates(
 
     assert graph["#demo"]["instrument"] == {"@id": source}
     assert graph[source]["version"] == "7.6.0"
-    assert graph[source]["softwareRequirements"] == [{"@id": "#tool"}]
+    assert graph[source]["softwareRequirements"] == [
+        {"@id": "https://anaconda.org/search?q=fastqc"}
+    ]
     validate_rocrate(archive_path)
