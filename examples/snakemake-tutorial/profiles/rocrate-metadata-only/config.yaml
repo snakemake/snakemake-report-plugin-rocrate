@@ -1,5 +1,7 @@
 report-rocrate-metadata-only: true
 report-rocrate-run-name: "Snakemake tutorial: variant calling"
+report-rocrate-run-description: "Read mapping and variant calling with the Snakemake tutorial workflow."
+report-rocrate-workflow-version: ""
 report-rocrate-run-license: "CC-BY-4.0"
 report-rocrate-validation-severity: "REQUIRED"
 report-rocrate-agent-orcid: "https://orcid.org/0009-0008-6162-8404"

@@ -62,6 +62,14 @@ class ReportSettings(ReportSettingsBase):  # type: ignore[misc]
             "required": False,
         },
     )
+    workflow_version: str = field(
+        default="",
+        metadata={
+            "help": "Version of the workflow source, if known.",
+            "env_var": False,
+            "required": False,
+        },
+    )
     run_license: str = field(
         default="CC-BY-4.0",
         metadata={

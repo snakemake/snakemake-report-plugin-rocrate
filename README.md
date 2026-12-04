@@ -74,6 +74,15 @@ default is `Snakemake Provenance Run`.
 Describes the workflow run, its purpose, or its execution context. The default
 is `RO-Crate describing a Snakemake workflow run.`
 
+### `workflow-version`
+
+Sets the version of the workflow source recorded on the Snakefile entity. If
+omitted, the reporter uses a SHA-256 digest of the Snakefile contents to identify
+the exact revision. Local rule scripts use content digests for the same reason.
+
+When packaging a ZIP archive, the reporter also includes a `README.md` found in
+the workflow working directory, run directory, or Snakefile directory.
+
 ### `run-license`
 
 Sets the license applying to the crate. It accepts an SPDX identifier such as

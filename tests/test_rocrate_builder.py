@@ -1,5 +1,6 @@
 import json
 import zipfile
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,6 +47,7 @@ def test_agent_email_is_recorded_as_contact_point() -> None:
     assert builder.crate.get("mailto:tim.luckett@uts.edu.au").properties() == {
         "@id": "mailto:tim.luckett@uts.edu.au",
         "@type": "ContactPoint",
+        "name": "Tim Luckett",
         "email": "tim.luckett@uts.edu.au",
         "identifier": "tim.luckett@uts.edu.au",
         "url": orcid,
@@ -72,6 +74,7 @@ def test_organization_email_is_recorded_as_contact_point() -> None:
     assert builder.crate.get("mailto:poststelle@uni-stuttgart.de").properties() == {
         "@id": "mailto:poststelle@uni-stuttgart.de",
         "@type": "ContactPoint",
+        "name": "University of Stuttgart",
         "email": "poststelle@uni-stuttgart.de",
         "identifier": "poststelle@uni-stuttgart.de",
         "url": organization_id,
@@ -185,6 +188,44 @@ def test_data_file_name_uses_basename(tmp_path: Path, monkeypatch: pytest.Monkey
         }
     )
     assert builder.crate.get(str(data_file)).properties()["name"] == "output.txt"
+    assert builder.crate.get(str(data_file)).properties()["contentSize"] == "6"
+    assert builder.crate.get(str(data_file)).properties()["description"] == (
+        "Workflow data file: output.txt"
+    )
+
+
+def test_workflow_adds_available_readme_and_source_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    snakefile = Path("Snakefile")
+    snakefile.write_text("rule all:\n    input: 'done.txt'\n")
+    Path("README.md").write_text("# Workflow\n")
+    builder = ProvenanceRunCrateBuilder(
+        dag=SimpleNamespace(workflow=SimpleNamespace(main_snakefile="Snakefile")),
+        settings=ReportSettings(),
+    )
+
+    builder.build(ProvenanceResult(file_nodes={}, actions={}, methods={}, tools={}))
+
+    workflow = builder.crate.get("Snakefile").properties()
+    readme = builder.crate.get("README.md").properties()
+    assert workflow["contentSize"] == str(snakefile.stat().st_size)
+    assert workflow["version"] == f"sha256:{sha256(snakefile.read_bytes()).hexdigest()}"
+    assert workflow["url"] == {"@id": "Snakefile"}
+    assert readme["about"] == {"@id": "./"}
+    assert readme["encodingFormat"] == "text/markdown"
+    assert (
+        builder.crate.get(
+            "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
+        ).properties()["@type"]
+        == "CreativeWork"
+    )
+    assert builder.crate.get("https://doi.org/10.1093/bioinformatics/bts480") is not None
+    language_id = workflow["programmingLanguage"]["@id"]
+    assert builder.crate.get(language_id).properties()["url"] == {
+        "@id": "https://snakemake.readthedocs.io/"
+    }
 
 
 def test_metadata_only_references_workflow_files_outside_report_directory(
@@ -267,6 +308,13 @@ def test_rule_script_is_the_rule_instrument(
     assert tool_id == str(script)
     assert "mainEntity" not in graph[tool_id]
     assert graph[tool_id]["@type"] == ["File", "SoftwareSourceCode"]
+    assert graph[tool_id]["programmingLanguage"] == {"@id": "https://www.python.org/"}
+    assert graph[tool_id]["version"] == f"sha256:{sha256(script.read_bytes()).hexdigest()}"
+    assert graph[tool_id]["url"] == {"@id": str(script)}
+    assert graph[tool_id]["contentSize"] == str(script.stat().st_size)
+    assert builder.crate.get("https://www.python.org/").properties()["@type"] == (
+        "ComputerLanguage"
+    )
     assert not any(entity_id.startswith("#rule-tool-validate_genome") for entity_id in graph)
     with zipfile.ZipFile(archive_path) as archive:
         assert archive.read(str(script)) == script.read_bytes()
@@ -352,7 +400,7 @@ def test_workflow_boundary_and_tool_parameters(
     )
     builder.build(provenance)
     graph = {entity.id: entity.properties() for entity in builder.crate.get_entities()}
-    assert "#snakemake" in graph
+    assert "https://snakemake.readthedocs.io/" in graph
     assert "#snakemake-rule-executor" not in graph
 
     def ids(entity_id: str, property_name: str) -> list[str]:
@@ -388,11 +436,15 @@ def test_workflow_boundary_and_tool_parameters(
     assert provenance.actions["workflow"]["has input"] == []
     assert graph["README.md"]["encodingFormat"] == "text/markdown"
     assert graph["README.md"]["about"] == {"@id": "./"}
+    if "#snakemake-organize-action" in graph:
+        assert {"@id": "#snakemake-organize-action"} in as_list(graph["./"]["mentions"])
     assert graph["Snakefile"]["conformsTo"] == {
         "@id": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
     }
     for entity in graph.values():
         if entity.get("@type") == "SoftwareApplication":
+            assert entity["@id"].startswith(("https://", "http://", "urn:uuid:"))
+            assert "#" not in entity["@id"]
             assert not ({"version", "softwareVersion"} <= entity.keys())
     if not with_tool and workflow_first:
         archive_path = tmp_path / "profile-05.zip"
@@ -511,11 +563,38 @@ def test_snakemake_is_the_fallback_rule_instrument() -> None:
     builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
     fallback_tool_id = builder._ensure_default_software_application()
 
-    assert fallback_tool_id == "#snakemake"
+    assert fallback_tool_id == "https://snakemake.readthedocs.io/"
     assert builder._instrument_id_for_action("#rule", {}, fallback_tool_id, None) == {
-        "@id": "#snakemake"
+        "@id": "https://snakemake.readthedocs.io/"
     }
     assert builder.crate.get("#snakemake-rule-executor") is None
+
+
+def test_installed_software_uses_its_url_as_id() -> None:
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
+    tool_url = "https://conda.anaconda.org/conda-forge/osx-arm64/python-3.12.1.conda"
+    ids = builder._add_tools(
+        {"python": {"@id": "local:tool-python@3.12.1", "label": "python", "url": tool_url}}
+    )
+
+    assert ids == {"local:tool-python@3.12.1": tool_url}
+    assert builder.crate.get(tool_url).properties()["url"] == tool_url
+
+
+def test_packages_with_shared_url_keep_distinct_ids() -> None:
+    builder = ProvenanceRunCrateBuilder(dag=SimpleNamespace(), settings=ReportSettings())
+    tools = {
+        name: {"@id": f"local:{name}", "label": name, "softwareVersion": "1"}
+        for name in ("first", "second")
+    }
+    for tool in tools.values():
+        tool["url"] = "https://example.org/software"
+
+    ids = builder._add_tools(tools)
+
+    assert ids["local:first"] == "https://example.org/software"
+    assert ids["local:second"].startswith("https://example.org/software?")
+    assert builder.crate.get(ids["local:second"]).properties()["name"] == "second"
 
 
 def test_each_action_uses_its_own_environment_tool(
@@ -579,6 +658,8 @@ def test_each_action_uses_its_own_environment_tool(
 
     first_tool = refs("#action_1", "instrument")[0]
     second_tool = refs("#action_2", "instrument")[0]
+    assert first_tool.startswith("urn:uuid:")
+    assert second_tool.startswith("urn:uuid:")
     assert first_tool != second_tool
     assert refs("#how-to-step-first", "workExample") == [first_tool, second_tool]
     assert isinstance(graph["#how-to-step-first"]["workExample"], list)
