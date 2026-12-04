@@ -266,9 +266,7 @@ class ProvenanceRunCrateBuilder:
                 properties["description"] = f"Rule implementation script: {file_name}"
                 properties["version"] = _content_version(Path(file.source_path))
                 if Path(file.dest_path).suffix.lower() == ".py":
-                    properties["programmingLanguage"] = {
-                        "@id": "https://www.python.org/"
-                    }
+                    properties["programmingLanguage"] = {"@id": "https://www.python.org/"}
             elif file_name.casefold() == "readme.md":
                 properties["description"] = "Workflow documentation"
             elif Path(file.dest_path).suffix.lower() in {".yaml", ".yml"}:
@@ -347,9 +345,7 @@ class ProvenanceRunCrateBuilder:
         control_action_ids = self._add_control_actions(provenance, step_ids)
         self._add_organize_action(control_action_ids)
         if control_action_ids:
-            self.crate.root_dataset.append_to(
-                "mentions", {"@id": "#snakemake-organize-action"}
-            )
+            self.crate.root_dataset.append_to("mentions", {"@id": "#snakemake-organize-action"})
         self._add_profile_creative_works()
         agent = self._add_agent()
         if agent is not None:
@@ -403,9 +399,7 @@ class ProvenanceRunCrateBuilder:
         for tool_node in tools.values():
             source_id = tool_node.get("@id")
             tool_name = str(tool_node.get("label", source_id or "tool"))
-            tool_url = tool_node.get("url") or (
-                f"https://anaconda.org/search?q={quote(tool_name)}"
-            )
+            tool_url = tool_node.get("url") or (f"https://anaconda.org/search?q={quote(tool_name)}")
             crate_id = tool_url
             if self.crate.get(crate_id):
                 # A search URL can describe several installed package versions.
@@ -1182,8 +1176,8 @@ class ProvenanceRunCrateBuilder:
                 "@id": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
             },
         }
-        properties["version"] = (
-            self.settings.workflow_version.strip() or _content_version(workflow_path)
+        properties["version"] = self.settings.workflow_version.strip() or _content_version(
+            workflow_path
         )
         if step_ids:
             properties["step"] = [{"@id": step_id} for step_id in step_ids]
@@ -1266,9 +1260,8 @@ class ProvenanceRunCrateBuilder:
             ),
         ):
             if not any(
-                identifier in {
-                    reference_id(ref) for ref in as_list(entity.properties().get("conformsTo"))
-                }
+                identifier
+                in {reference_id(ref) for ref in as_list(entity.properties().get("conformsTo"))}
                 for entity in self.crate.get_entities()
             ):
                 continue

@@ -215,9 +215,12 @@ def test_workflow_adds_available_readme_and_source_metadata(
     assert workflow["url"] == {"@id": "Snakefile"}
     assert readme["about"] == {"@id": "./"}
     assert readme["encodingFormat"] == "text/markdown"
-    assert builder.crate.get(
-        "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
-    ).properties()["@type"] == "CreativeWork"
+    assert (
+        builder.crate.get(
+            "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
+        ).properties()["@type"]
+        == "CreativeWork"
+    )
     assert builder.crate.get("https://doi.org/10.1093/bioinformatics/bts480") is not None
     language_id = workflow["programmingLanguage"]["@id"]
     assert builder.crate.get(language_id).properties()["url"] == {
