@@ -14,7 +14,6 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlsplit, urlunsplit
-from uuid import NAMESPACE_URL, uuid5
 
 import spdx_license_list
 from rocrate.model import ContextEntity, Person
@@ -44,11 +43,6 @@ def _tool_url_with_key(url: str, key: str, value: str) -> str:
     parts = urlsplit(url)
     query = urlencode([*parse_qsl(parts.query, keep_blank_values=True), (key, value)])
     return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
-
-
-def _rule_tool_id(signature: tuple[str, str | None, tuple[str, ...], str | None]) -> str:
-    """Mint a stable absolute URI for a rule tool's distinct configuration."""
-    return f"urn:uuid:{uuid5(NAMESPACE_URL, repr(signature))}"
 
 
 def _content_version(path: Path) -> str:
@@ -259,7 +253,6 @@ class ProvenanceRunCrateBuilder:
                 "name": file_name,
                 "encodingFormat": file.encoding_format,
                 "contentSize": str(Path(file.source_path).stat().st_size),
-                "url": {"@id": file.dest_path},
             }
             if file.dest_path in implementation_files:
                 properties["@type"] = ["File", "SoftwareSourceCode"]
@@ -344,8 +337,6 @@ class ProvenanceRunCrateBuilder:
         self._add_agent_to_workflow_action()
         control_action_ids = self._add_control_actions(provenance, step_ids)
         self._add_organize_action(control_action_ids)
-        if control_action_ids:
-            self.crate.root_dataset.append_to("mentions", {"@id": "#snakemake-organize-action"})
         self._add_profile_creative_works()
         agent = self._add_agent()
         if agent is not None:
@@ -539,7 +530,7 @@ class ProvenanceRunCrateBuilder:
             environment_file = action.get("environment file")
             signature = (rule_name, environment_file, package_ids, action.get("execution kind"))
             if signature not in tools_by_signature:
-                tool_id = _rule_tool_id(signature)
+                tool_id = f"#rule-tool-{quote(rule_name, safe='')}-{len(tools_by_signature) + 1}"
                 properties: dict[str, Any] = {
                     "@type": "SoftwareApplication",
                     "name": (
@@ -566,7 +557,7 @@ class ProvenanceRunCrateBuilder:
             if rule_name in rule_tool_ids:
                 continue
             signature = (rule_name, None, (), None)
-            tool_id = _rule_tool_id(signature)
+            tool_id = f"#rule-tool-{quote(rule_name, safe='')}-{len(tools_by_signature) + 1}"
             self.crate.add(
                 ContextEntity(
                     self.crate,
@@ -1207,7 +1198,6 @@ class ProvenanceRunCrateBuilder:
             gen_cwl=False,
         )
         self.crate.mainEntity = {"@id": workflow.id}
-        workflow["url"] = {"@id": workflow.id}
         language = self.crate.get(reference_id(workflow.properties()["programmingLanguage"]))
         language["softwareVersion"] = version("snakemake")
         language["version"] = version("snakemake")

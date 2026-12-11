@@ -212,7 +212,8 @@ def test_workflow_adds_available_readme_and_source_metadata(
     readme = builder.crate.get("README.md").properties()
     assert workflow["contentSize"] == str(snakefile.stat().st_size)
     assert workflow["version"] == f"sha256:{sha256(snakefile.read_bytes()).hexdigest()}"
-    assert workflow["url"] == {"@id": "Snakefile"}
+    assert "url" not in workflow
+    assert "url" not in readme
     assert readme["about"] == {"@id": "./"}
     assert readme["encodingFormat"] == "text/markdown"
     assert (
@@ -310,7 +311,7 @@ def test_rule_script_is_the_rule_instrument(
     assert graph[tool_id]["@type"] == ["File", "SoftwareSourceCode"]
     assert graph[tool_id]["programmingLanguage"] == {"@id": "https://www.python.org/"}
     assert graph[tool_id]["version"] == f"sha256:{sha256(script.read_bytes()).hexdigest()}"
-    assert graph[tool_id]["url"] == {"@id": str(script)}
+    assert "url" not in graph[tool_id]
     assert graph[tool_id]["contentSize"] == str(script.stat().st_size)
     assert builder.crate.get("https://www.python.org/").properties()["@type"] == (
         "ComputerLanguage"
@@ -354,6 +355,7 @@ def test_configfile_is_packaged_as_workflow_build_instructions(
         }
     assert graph["Snakefile"]["buildInstructions"] == {"@id": "config/config.yaml"}
     assert graph["config/config.yaml"]["encodingFormat"] == "application/yaml"
+    assert "url" not in graph["config/config.yaml"]
     assert graph["config/config.yaml"]["conformsTo"] == {
         "@id": "https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually"
     }
@@ -437,14 +439,15 @@ def test_workflow_boundary_and_tool_parameters(
     assert graph["README.md"]["encodingFormat"] == "text/markdown"
     assert graph["README.md"]["about"] == {"@id": "./"}
     if "#snakemake-organize-action" in graph:
-        assert {"@id": "#snakemake-organize-action"} in as_list(graph["./"]["mentions"])
+        assert {"@id": "#snakemake-organize-action"} not in as_list(
+            graph["./"].get("mentions")
+        )
     assert graph["Snakefile"]["conformsTo"] == {
         "@id": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
     }
     for entity in graph.values():
         if entity.get("@type") == "SoftwareApplication":
-            assert entity["@id"].startswith(("https://", "http://", "urn:uuid:"))
-            assert "#" not in entity["@id"]
+            assert entity["@id"].startswith(("https://", "http://", "#rule-tool-"))
             assert not ({"version", "softwareVersion"} <= entity.keys())
     if not with_tool and workflow_first:
         archive_path = tmp_path / "profile-05.zip"
@@ -658,8 +661,8 @@ def test_each_action_uses_its_own_environment_tool(
 
     first_tool = refs("#action_1", "instrument")[0]
     second_tool = refs("#action_2", "instrument")[0]
-    assert first_tool.startswith("urn:uuid:")
-    assert second_tool.startswith("urn:uuid:")
+    assert first_tool == "#rule-tool-first-1"
+    assert second_tool == "#rule-tool-first-2"
     assert first_tool != second_tool
     assert refs("#how-to-step-first", "workExample") == [first_tool, second_tool]
     assert isinstance(graph["#how-to-step-first"]["workExample"], list)
