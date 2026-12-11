@@ -7,11 +7,13 @@ instances into concrete RO-Crate ZIP archives.
 from __future__ import annotations
 
 import os
+import platform
 import re
+from hashlib import sha256
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse, urlsplit, urlunsplit
 
 import spdx_license_list
 from rocrate.model import ContextEntity, Person
@@ -24,7 +26,7 @@ from snakemake_report_plugin_rocrate.jsonld import (
     crate_safe_id,
     reference_id,
 )
-from snakemake_report_plugin_rocrate.models import ProvenanceResult
+from snakemake_report_plugin_rocrate.models import CrateFile, ProvenanceResult
 from snakemake_report_plugin_rocrate.utils import get_mime_type
 from snakemake_report_plugin_rocrate.workflow_path import (
     main_snakefile_path,
@@ -33,6 +35,21 @@ from snakemake_report_plugin_rocrate.workflow_path import (
 
 WORKFLOW_RUN_CONTEXT = "https://w3id.org/ro/terms/workflow-run/context"
 DEFAULT_PROVENANCE_RUN_CRATE_NAME = "Snakemake Provenance Run"
+SNAKEMAKE_URL = "https://snakemake.readthedocs.io/"
+
+
+def _tool_url_with_key(url: str, key: str, value: str) -> str:
+    """Give a tool a distinct absolute URI based on its existing URL."""
+    parts = urlsplit(url)
+    query = urlencode([*parse_qsl(parts.query, keep_blank_values=True), (key, value)])
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
+
+
+def _content_version(path: Path) -> str:
+    """Identify an exact source revision when no release version is available."""
+    return f"sha256:{sha256(path.read_bytes()).hexdigest()}"
+
+
 DEFAULT_PROVENANCE_RUN_CRATE_DESCRIPTION = "RO-Crate describing a Snakemake workflow run."
 
 
@@ -167,7 +184,7 @@ class ProvenanceRunCrateBuilder:
                 organization_properties["url"] = organization_url
             if organization_email:
                 contact_id = self._add_contact_point(
-                    organization_email, organization_ror or organization_url
+                    organization_email, organization_ror or organization_url, organization_name
                 )
                 organization_properties["contactPoint"] = {"@id": contact_id}
             organization = self.crate.add(
@@ -215,14 +232,41 @@ class ProvenanceRunCrateBuilder:
             for action in provenance.actions.values()
             if action.get("implementation file") or action.get("script file")
         }
-        for file in provenance.supplemental_files:
+        supplemental_files = list(provenance.supplemental_files)
+        if not getattr(self.settings, "metadata_only", False) and not any(
+            Path(file.dest_path).name.casefold() == "readme.md" for file in supplemental_files
+        ):
+            workflow = getattr(self.dag, "workflow", None)
+            candidates = [Path.cwd() / "README.md"]
+            if workflow is not None:
+                if (rundir := getattr(workflow, "rundir", None)) is not None:
+                    candidates.append(Path(rundir) / "README.md")
+                if (snakefile := main_snakefile_path(workflow)) is not None:
+                    candidates.append(snakefile.parent / "README.md")
+            if readme := next((path for path in candidates if path.is_file()), None):
+                supplemental_files.append(
+                    CrateFile(str(readme), "README.md", "README.md", "text/markdown")
+                )
+        for file in supplemental_files:
+            file_name = Path(file.dest_path).name
             properties: dict[str, Any] = {
-                "name": Path(file.dest_path).name,
+                "name": file_name,
                 "encodingFormat": file.encoding_format,
+                "contentSize": str(Path(file.source_path).stat().st_size),
             }
             if file.dest_path in implementation_files:
                 properties["@type"] = ["File", "SoftwareSourceCode"]
-            if Path(file.dest_path).name.casefold() == "readme.md":
+                properties["description"] = f"Rule implementation script: {file_name}"
+                properties["version"] = _content_version(Path(file.source_path))
+                if Path(file.dest_path).suffix.lower() == ".py":
+                    properties["programmingLanguage"] = {"@id": "https://www.python.org/"}
+            elif file_name.casefold() == "readme.md":
+                properties["description"] = "Workflow documentation"
+            elif Path(file.dest_path).suffix.lower() in {".yaml", ".yml"}:
+                properties["description"] = f"Workflow configuration file: {file_name}"
+            else:
+                properties["description"] = f"Workflow source file: {file_name}"
+            if file_name.casefold() == "readme.md":
                 properties["encodingFormat"] = "text/markdown"
                 properties["about"] = {"@id": "./"}
             self.crate.add_file(
@@ -254,6 +298,9 @@ class ProvenanceRunCrateBuilder:
                 properties={
                     "name": Path(file_path).name,
                     "encodingFormat": get_mime_type(file_path),
+                    "contentSize": str(source.stat().st_size),
+                    "description": file_node.get("description")
+                    or f"Workflow data file: {Path(file_path).name}",
                 },
             )
             source_id = file_node.get("@id")
@@ -342,14 +389,16 @@ class ProvenanceRunCrateBuilder:
         tool_id_map: dict[str, str] = {}
         for tool_node in tools.values():
             source_id = tool_node.get("@id")
-            crate_id = crate_safe_id(source_id)
+            tool_name = str(tool_node.get("label", source_id or "tool"))
+            tool_url = tool_node.get("url") or (f"https://anaconda.org/search?q={quote(tool_name)}")
+            crate_id = tool_url
+            if self.crate.get(crate_id):
+                # A search URL can describe several installed package versions.
+                crate_id = _tool_url_with_key(tool_url, "tool", str(source_id))
             properties = {
                 "@type": "SoftwareApplication",
                 "name": tool_node.get("label", crate_id),
-                "url": tool_node.get("url")
-                or (
-                    f"https://anaconda.org/search?q={quote(str(tool_node.get('label', crate_id)))}"
-                ),
+                "url": tool_url,
             }
             if tool_node.get("softwareVersion"):
                 properties["version"] = tool_node["softwareVersion"]
@@ -507,6 +556,7 @@ class ProvenanceRunCrateBuilder:
         for rule_name, rule in self.rules.items():
             if rule_name in rule_tool_ids:
                 continue
+            signature = (rule_name, None, (), None)
             tool_id = f"#rule-tool-{quote(rule_name, safe='')}-{len(tools_by_signature) + 1}"
             self.crate.add(
                 ContextEntity(
@@ -521,7 +571,7 @@ class ProvenanceRunCrateBuilder:
                     },
                 )
             )
-            tools_by_signature[(rule_name, None, (), None)] = tool_id
+            tools_by_signature[signature] = tool_id
             rule_tool_ids[rule_name] = [tool_id]
         return action_tool_ids, rule_tool_ids
 
@@ -532,7 +582,7 @@ class ProvenanceRunCrateBuilder:
             The crate identifier of the Snakemake software entity.
         """
         snakemake_version = version("snakemake")
-        engine_id = "#snakemake"
+        engine_id = SNAKEMAKE_URL
         if not self.crate.get(engine_id):
             self.crate.add(
                 ContextEntity(
@@ -670,7 +720,7 @@ class ProvenanceRunCrateBuilder:
         properties: dict[str, Any] = {
             "@type": "OrganizeAction",
             "name": "Snakemake workflow orchestration",
-            "instrument": {"@id": "#snakemake"},
+            "instrument": {"@id": SNAKEMAKE_URL},
             "result": {"@id": "#action_workflow_run"},
         }
         create_actions = [
@@ -723,7 +773,7 @@ class ProvenanceRunCrateBuilder:
 
         properties: dict[str, Any] = {"name": agent_name}
         if agent_email:
-            contact_id = self._add_contact_point(agent_email, agent_orcid)
+            contact_id = self._add_contact_point(agent_email, agent_orcid, agent_name)
             properties["contactPoint"] = {"@id": contact_id}
         existing_agent = self.crate.get(agent_orcid)
         if existing_agent is not None:
@@ -732,12 +782,13 @@ class ProvenanceRunCrateBuilder:
             return existing_agent
         return self.crate.add(Person(self.crate, agent_orcid, properties))
 
-    def _add_contact_point(self, email: str, url: str) -> str:
+    def _add_contact_point(self, email: str, url: str, name: str) -> str:
         """Add a contact entity for an email address and return its ID."""
         contact_id = f"mailto:{email}"
         if self.crate.get(contact_id) is None:
             properties = {
                 "@type": "ContactPoint",
+                "name": name or email,
                 "email": email,
                 "identifier": email,
             }
@@ -1110,10 +1161,15 @@ class ProvenanceRunCrateBuilder:
             "hasPart": [{"@id": tool_id} for tool_id in tools],
             "name": workflow_path.name,
             "encodingFormat": "text/plain",
+            "contentSize": str(workflow_path.stat().st_size),
+            "description": "Main Snakemake workflow definition",
             "conformsTo": {
                 "@id": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
             },
         }
+        properties["version"] = self.settings.workflow_version.strip() or _content_version(
+            workflow_path
+        )
         if step_ids:
             properties["step"] = [{"@id": step_id} for step_id in step_ids]
         if config_files:
@@ -1145,6 +1201,36 @@ class ProvenanceRunCrateBuilder:
         language = self.crate.get(reference_id(workflow.properties()["programmingLanguage"]))
         language["softwareVersion"] = version("snakemake")
         language["version"] = version("snakemake")
+        language["url"] = {"@id": SNAKEMAKE_URL}
+        if any(
+            reference_id(entity.properties().get("programmingLanguage"))
+            == "https://www.python.org/"
+            for entity in self.crate.get_entities()
+        ):
+            self.crate.add(
+                ContextEntity(
+                    self.crate,
+                    "https://www.python.org/",
+                    properties={
+                        "@type": "ComputerLanguage",
+                        "name": "Python",
+                        "url": "https://www.python.org/",
+                        "version": platform.python_version(),
+                    },
+                )
+            )
+        citation_id = "https://doi.org/10.1093/bioinformatics/bts480"
+        if self.crate.get(citation_id) is None:
+            self.crate.add(
+                ContextEntity(
+                    self.crate,
+                    citation_id,
+                    properties={
+                        "@type": "ScholarlyArticle",
+                        "name": "Snakemake: a scalable bioinformatics workflow engine",
+                    },
+                )
+            )
         return workflow.id
 
     def _add_profile_creative_works(self) -> None:
@@ -1153,6 +1239,29 @@ class ProvenanceRunCrateBuilder:
         Returns:
             None. CreativeWork entities are added to the crate in place.
         """
+        for identifier, name in (
+            (
+                "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE",
+                "Bioschemas ComputationalWorkflow profile 1.0",
+            ),
+            (
+                "https://conda.io/projects/conda/en/latest/user-guide/tasks/manage-environments.html#create-env-file-manually",
+                "Conda environment file instructions",
+            ),
+        ):
+            if not any(
+                identifier
+                in {reference_id(ref) for ref in as_list(entity.properties().get("conformsTo"))}
+                for entity in self.crate.get_entities()
+            ):
+                continue
+            self.crate.add(
+                ContextEntity(
+                    self.crate,
+                    identifier,
+                    properties={"@type": "CreativeWork", "name": name},
+                )
+            )
         self.crate.add(
             ContextEntity(
                 self.crate,
