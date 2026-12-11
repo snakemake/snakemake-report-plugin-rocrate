@@ -439,9 +439,7 @@ def test_workflow_boundary_and_tool_parameters(
     assert graph["README.md"]["encodingFormat"] == "text/markdown"
     assert graph["README.md"]["about"] == {"@id": "./"}
     if "#snakemake-organize-action" in graph:
-        assert {"@id": "#snakemake-organize-action"} not in as_list(
-            graph["./"].get("mentions")
-        )
+        assert {"@id": "#snakemake-organize-action"} not in as_list(graph["./"].get("mentions"))
     assert graph["Snakefile"]["conformsTo"] == {
         "@id": "https://bioschemas.org/profiles/ComputationalWorkflow/1.0-RELEASE"
     }
